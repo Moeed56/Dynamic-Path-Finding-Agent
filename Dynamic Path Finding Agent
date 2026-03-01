@@ -1,0 +1,261 @@
+import pygame
+import random
+
+class Grid:
+    def __init__(self, rows, cols, cell_size, density):
+        self.rows = rows
+        self.cols = cols
+        self.cell_size = cell_size
+        self.grid = [[0 for _ in range(cols)] for _ in range(rows)]
+
+        self.start = (0,0)
+        self.goal = (rows-1, cols-1)
+
+        self.generate_random(density)
+
+    def generate_random(self, density):
+        for r in range(self.rows):
+            for c in range(self.cols):
+                if random.random() < density:
+                    if (r,c) != self.start and (r,c) != self.goal:
+                        self.grid[r][c] = 1
+
+    def toggle_wall(self, x, y):
+        row = y // self.cell_size
+        col = x // self.cell_size
+
+        if 0 <= row < self.rows and 0 <= col < self.cols:
+            if (row,col) != self.start and (row,col) != self.goal:
+                self.grid[row][col] = 1 - self.grid[row][col]
+
+    def spawn_obstacle(self):
+        r = random.randint(0, self.rows-1)
+        c = random.randint(0, self.cols-1)
+        if (r,c) != self.start and (r,c) != self.goal:
+            self.grid[r][c] = 1
+
+    def draw(self, screen, path):
+        for r in range(self.rows):
+            for c in range(self.cols):
+                rect = pygame.Rect(c*self.cell_size, r*self.cell_size,
+                                   self.cell_size, self.cell_size)
+
+                if (r,c) in path:
+                    pygame.draw.rect(screen, (0,255,0), rect)
+                elif self.grid[r][c] == 1:
+                    pygame.draw.rect(screen, (0,0,0), rect)
+                else:
+                    pygame.draw.rect(screen, (255,255,255), rect)
+
+                pygame.draw.rect(screen, (200,200,200), rect, 1)
+
+        pygame.draw.rect(screen, (0,0,255),
+                         (self.start[1]*self.cell_size,
+                          self.start[0]*self.cell_size,
+                          self.cell_size, self.cell_size))
+
+        pygame.draw.rect(screen, (128,0,128),
+                         (self.goal[1]*self.cell_size,
+                          self.goal[0]*self.cell_size,
+                          self.cell_size, self.cell_size))
+import heapq
+import math
+
+def heuristic(a, b, type):
+    if type == "Manhattan":
+        return abs(a[0]-b[0]) + abs(a[1]-b[1])
+    else:
+        return math.sqrt((a[0]-b[0])**2 + (a[1]-b[1])**2)
+
+def get_neighbors(grid_obj, node):
+    neighbors = []
+    r, c = node
+    directions = [(1,0),(-1,0),(0,1),(0,-1)]
+
+    for dr, dc in directions:
+        nr, nc = r+dr, c+dc
+        if 0 <= nr < grid_obj.rows and 0 <= nc < grid_obj.cols:
+            if grid_obj.grid[nr][nc] == 0:
+                neighbors.append((nr,nc))
+    return neighbors
+
+def reconstruct(came_from, goal):
+    path = []
+    node = goal
+    while node in came_from:
+        path.append(node)
+        node = came_from[node]
+    path.reverse()
+    return path
+
+def astar(grid_obj, heuristic_type):
+    open_list = []
+    heapq.heappush(open_list, (0, grid_obj.start))
+
+    g_score = {grid_obj.start:0}
+    came_from = {}
+    visited_count = 0
+
+    while open_list:
+        _, current = heapq.heappop(open_list)
+        visited_count += 1
+
+        if current == grid_obj.goal:
+            return reconstruct(came_from, grid_obj.goal), visited_count
+
+        for neighbor in get_neighbors(grid_obj, current):
+            temp_g = g_score[current] + 1
+
+            if neighbor not in g_score or temp_g < g_score[neighbor]:
+                g_score[neighbor] = temp_g
+                came_from[neighbor] = current
+                f = temp_g + heuristic(neighbor, grid_obj.goal, heuristic_type)
+                heapq.heappush(open_list, (f, neighbor))
+
+    return [], visited_count
+
+def gbfs(grid_obj, heuristic_type):
+    open_list = []
+    heapq.heappush(open_list, (0, grid_obj.start))
+
+    came_from = {}
+    visited_set = set()
+    visited_count = 0
+
+    while open_list:
+        _, current = heapq.heappop(open_list)
+        visited_count += 1
+
+        if current == grid_obj.goal:
+            return reconstruct(came_from, grid_obj.goal), visited_count
+
+        visited_set.add(current)
+
+        for neighbor in get_neighbors(grid_obj, current):
+            if neighbor not in visited_set:
+                came_from[neighbor] = current
+                f = heuristic(neighbor, grid_obj.goal, heuristic_type)
+                heapq.heappush(open_list, (f, neighbor))
+
+    return [], visited_count
+import pygame
+import time
+import random
+import sys
+
+# -------- USER INPUT --------
+try:
+    rows = int(input("Enter number of rows (e.g., 20): "))
+    cols = int(input("Enter number of columns (e.g., 20): "))
+    density = float(input("Enter obstacle density (0.0 - 0.5 recommended): "))
+
+    if rows <= 0 or cols <= 0:
+        raise ValueError
+
+    if density < 0 or density > 0.8:
+        raise ValueError
+
+except:
+    print("Invalid input! Using default values.")
+    rows = 20
+    cols = 20
+    density = 0.2
+
+CELL_SIZE = 25
+WIDTH = cols * CELL_SIZE
+HEIGHT = rows * CELL_SIZE + 100
+
+# -------- INITIALIZE --------
+pygame.init()
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Dynamic Pathfinding Agent")
+
+grid_obj = Grid(rows, cols, CELL_SIZE, density)
+
+algorithm = "A*"
+heuristic_type = "Manhattan"
+dynamic_mode = False
+
+font = pygame.font.SysFont("Arial", 18)
+
+running = True
+path = []
+metrics = (0, 0, 0)
+
+# -------- MAIN LOOP --------
+while running:
+    screen.fill((255, 255, 255))
+    grid_obj.draw(screen, path)
+
+    for event in pygame.event.get():
+
+        if event.type == pygame.QUIT:
+            running = False
+
+        # Mouse click to toggle walls
+        if pygame.mouse.get_pressed()[0]:
+            x, y = pygame.mouse.get_pos()
+            grid_obj.toggle_wall(x, y)
+
+        if event.type == pygame.KEYDOWN:
+
+            # Start search
+            if event.key == pygame.K_s:
+                start_time = time.time()
+
+                if algorithm == "A*":
+                    path, visited = astar(grid_obj, heuristic_type)
+                else:
+                    path, visited = gbfs(grid_obj, heuristic_type)
+
+                exec_time = (time.time() - start_time) * 1000
+                metrics = (visited, len(path), exec_time)
+
+            # Switch algorithm
+            if event.key == pygame.K_a:
+                algorithm = "A*"
+
+            if event.key == pygame.K_g:
+                algorithm = "GBFS"
+
+            # Switch heuristic
+            if event.key == pygame.K_h:
+                if heuristic_type == "Manhattan":
+                    heuristic_type = "Euclidean"
+                else:
+                    heuristic_type = "Manhattan"
+
+            # Toggle dynamic mode
+            if event.key == pygame.K_d:
+                dynamic_mode = not dynamic_mode
+
+    # -------- DYNAMIC OBSTACLES --------
+    if dynamic_mode and path:
+        if random.random() < 0.02:
+            grid_obj.spawn_obstacle()
+
+            # Re-plan if path blocked
+            for step in path:
+                if grid_obj.grid[step[0]][step[1]] == 1:
+                    if algorithm == "A*":
+                        path, visited = astar(grid_obj, heuristic_type)
+                    else:
+                        path, visited = gbfs(grid_obj, heuristic_type)
+                    break
+
+    # -------- METRICS DISPLAY --------
+    y_offset = rows * CELL_SIZE + 5
+
+    screen.blit(font.render(f"Algorithm: {algorithm}", True, (0,0,0)), (10, y_offset))
+    screen.blit(font.render(f"Heuristic: {heuristic_type}", True, (0,0,0)), (200, y_offset))
+
+    screen.blit(font.render(f"Visited: {metrics[0]}", True, (0,0,0)), (10, y_offset+25))
+    screen.blit(font.render(f"Path Cost: {metrics[1]}", True, (0,0,0)), (200, y_offset+25))
+    screen.blit(font.render(f"Time(ms): {round(metrics[2],2)}", True, (0,0,0)), (350, y_offset+25))
+
+    screen.blit(font.render("S=Start  A=A*  G=GBFS  H=Heuristic  D=Dynamic", True, (0,0,0)), (10, y_offset+50))
+
+    pygame.display.update()
+
+pygame.quit()
+sys.exit()
